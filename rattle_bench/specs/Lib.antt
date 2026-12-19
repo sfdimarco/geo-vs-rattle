@@ -1,0 +1,41 @@
+-- rattle_bench specs: the vocabulary the GEOQ decoder's contracts are written in.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌, ◌<◌, ◌≤◌
+from native.Bool use eqb
+from native.List use get_or, length
+from std.Bool use cond
+from std.List use List
+from std.Path use ◌≡◌
+
+-- Byte `i` of a list, 0 past its end.
+abbrev pub at : List ℕ → ℕ → ℕ
+at all i = get_or all i 0
+
+-- Mask `i` of a body that starts at byte `off`: two per byte, high nibble first.
+abbrev pub nibble : (bytes : List ℕ) (off i : ℕ) → ℕ
+nibble bytes off i = cond (eqb (i % 2) 0) (at bytes (off + i / 2) / 16) (at bytes (off + i / 2) % 16)
+
+-- How many children a 4-bit mask names: TL (8), TR (4), BL (2), BR (1).
+abbrev pub pop4 : ℕ → ℕ
+pop4 m = m / 8 % 2 + m / 4 % 2 + m / 2 % 2 + m % 2
+
+-- Children named by masks start .. start + n.
+abbrev pub popsum : (bytes : List ℕ) (off start n : ℕ) → ℕ
+popsum _ _ _ zero = 0
+popsum bytes off start (suc n) = popsum bytes off start n + pop4 (nibble bytes off (start + n))
+
+-- Masks before level k: counts[0] + .. + counts[k - 1].
+abbrev pub before : List ℕ → ℕ → ℕ
+before _ zero = 0
+before counts (suc k) = before counts k + at counts k
+
+-- A stream `load` accepted. Level k's masks name exactly level k + 1's nodes,
+-- every level fits the arena, and every mask lies inside the bytes. This is the
+-- one fact the hot decoder needs: with it, no read or write can leave its slice.
+abbrev pub IsShaped : (bytes : List ℕ) (off : ℕ) (counts : List ℕ) (depth cap : ℕ) → Type 0
+IsShaped bytes off counts depth cap =
+    (1 ≤ depth) × (depth < length counts)
+  × (at counts 0 ≡ 1)
+  × ((k : ℕ) → k ≤ depth → at counts k ≤ cap)
+  × ((k : ℕ) → k < depth → popsum bytes off (before counts k) (at counts k) ≡ at counts (k + 1))
+  × (off + (before counts depth + 1) / 2 ≤ length bytes)

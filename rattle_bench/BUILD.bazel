@@ -1,0 +1,23 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# The benchmarked binary: proved, whole-program O3, the verified backend only
+# (`fallback = False` forbids O3 from retrying with fewer optimizations).
+# The flags are the ones Rattle's own zlib benchmark driver uses.
+rattle_binary(
+    name = "rattle_bench",
+    fallback = False,
+    o3 = True,
+    whole_program = True,
+    deps = ["@rattle//library/std"],
+)
+
+# The same crate with its proofs skipped, for a quick compile. Only the proved
+# executable is measured: the two are not byte-identical.
+rattle_binary(
+    name = "rattle_bench_unproved",
+    fallback = False,
+    o3 = True,
+    proved = False,
+    whole_program = True,
+    deps = ["@rattle//library/std"],
+)

@@ -1,0 +1,5 @@
+rattle-checkout
+geo_bench/target*/
+rattle_bench/bazel-*
+rattle_bench/MODULE.bazel.lock
+out/

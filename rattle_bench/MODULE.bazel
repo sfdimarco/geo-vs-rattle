@@ -1,0 +1,7 @@
+"""rattle_bench: the Rattle side of the benchmark. Uses Rattle's rules from ../rattle-checkout."""
+
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../rattle-checkout/rattle",
+)

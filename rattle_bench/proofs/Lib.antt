@@ -1,0 +1,70 @@
+-- rattle_bench proofs. The default tactic tries every goal not answered here;
+-- the loop invariants are in Invariants.antt and the lemmas in Shape.antt.
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Shape
+
+from Rattle.core.specs.Lemmas.Auto use with_elements
+from Rattle.rattle_bench.crate.proofs.Shape use
+    at-of, before-next, count-more, level-fits, mask-fits, mask-inside, popsum-next
+from Rattle.rattle_bench.crate.needs use
+    geoq-decode-prove-else-k-depth-goal, geoq-decode-prove-goal, geoq-decode-prove-then-k-depth-goal,
+    geoq-load-loop-k-preserved-goal, geoq-load-mask-m-requires-goal
+from Rattle.rattle_bench.specs use before
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+pub ruleset default_tactic = (with_elements, before-next, popsum-next)
+
+-- decode: the level fits, then each mask of it does.
+pub geoq-decode-prove {𝓁} : geoq-decode-prove-goal {𝓁}
+geoq-decode-prove known =
+  level-fits _ _ _ _ _ _ _ _ known.ranges.s-invariant.shaped known.as_slice-bytes.ensures.value known.loop-k-test.is
+    known.loop-k.invariant.0 (at-of known.args.s.now.counts known.loop-k.k known.element-s-counts.value known.element-s-counts.is ∙ sym known.n.is)
+
+pub geoq-decode-prove-then-k-depth {𝓁} : geoq-decode-prove-then-k-depth-goal {𝓁}
+geoq-decode-prove-then-k-depth known =
+  mask-fits _ _ _ _ _ _ known.loop-i-test.is (omega (known.prove.0, known.prove.2)) known.mask-m.ensures.value
+
+pub geoq-decode-prove-else-k-depth {𝓁} : geoq-decode-prove-else-k-depth-goal {𝓁}
+geoq-decode-prove-else-k-depth known =
+  mask-fits _ _ _ _ _ _ known.loop-q-test.is (omega (known.prove.0, known.prove.2))
+    known.mask-m-else-k-depth.ensures.value
+
+-- load: one more count, and a mask read while checking the shape.
+pub geoq-load-loop-k-preserved {𝓁} : geoq-load-loop-k-preserved-goal {𝓁}
+geoq-load-loop-k-preserved known =
+  let inv = known.loop-k.invariant in
+  let step : ((known.loop-k.k < known.depth.result) × (known.if-k-depth.nodes ≡ known.loop-k.nodes + known.u32_at-c.result))
+      ⊎ ((known.depth.result ≤ known.loop-k.k) × (known.if-k-depth.nodes ≡ known.loop-k.nodes)) =
+    elim known.if-k-depth.branch [
+      inl way ↦ inl (way.if-k-depth.is, way.nodes-is ∙ way.nodes.is)
+    | inr way ↦ inr (way.if-k-depth.is, way.nodes-is) ] in
+  rw known.k.is
+    (count-more known.loop-k.counts known.loop-k.k known.depth.result known.loop-k.nodes known.if-k-depth.nodes
+      known.u32_at-c.result inv.4 known.loop-k-test.is known.if-depth-gt15.is known.if-c-gt1048576.is inv.1 inv.2 inv.3 step)
+
+pub geoq-load-mask-m-requires {𝓁} : geoq-load-mask-m-requires-goal {𝓁}
+geoq-load-mask-m-requires known =
+  let whole : min known.loop-k.k known.depth.result ≡ known.depth.result = omega (known.loop-k-test.is) in
+  let nodes : known.loop-k.nodes ≡ before known.loop-k.counts known.depth.result =
+    known.loop-k.invariant.2 ∙ ap (before known.loop-k.counts) whole in
+  let inside : known.loop-level.base + known.loop-m_index.m_index < known.loop-k.nodes =
+    mask-inside known.loop-k.counts known.loop-level.level known.depth.result known.loop-level.base known.n.result
+      known.loop-m_index.m_index known.loop-k.nodes known.loop-level-test.is known.loop-m_index-test.is
+      known.loop-level.invariant.0 (at-of known.loop-k.counts known.loop-level.level known.element-counts-3.value known.element-counts-3.is ∙ sym known.n.is) nodes in
+  grind_qf (inside, known.if-body_len-nodes.is, known.if-body_len-len.is, known.if-body_off-len.is,
+    known.len-len.ensures.value, known.deref-10.ensures.value)

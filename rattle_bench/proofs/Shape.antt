@@ -1,0 +1,117 @@
+-- Facts about the GEOQ shape: sums of counts, and sums of masks' children.
+
+from Rattle.rattle_bench.specs use IsShaped, at, before, nibble, pop4, popsum
+from native.List use get_or-set-ne, get_or-set_same, length-set
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+-- One more level, or one more mask, written as the code writes it.
+pub before-next : (counts : List ℕ) (k : ℕ) → before counts (k + 1) ≡ before counts k + at counts k
+before-next counts k = ap (before counts) (let e : k + 1 ≡ suc k = omega in e)
+
+pub popsum-next : (bytes : List ℕ) (off start i : ℕ)
+  → popsum bytes off start (i + 1) ≡ popsum bytes off start i + pop4 (nibble bytes off (start + i))
+popsum-next bytes off start i = ap (popsum bytes off start) (let e : i + 1 ≡ suc i = omega in e)
+
+-- Sums only grow.
+pub before-mono : (counts : List ℕ) (a b : ℕ) → a ≤ b → before counts a ≤ before counts b
+before-mono counts a zero below = let e : a ≡ 0 = omega in rw e omega
+before-mono counts a (suc b) below = let cases : (a ≤ b) ⊎ (a ≡ suc b) = omega in
+  elim cases [ inl le ↦ omega (before-mono counts a b le) | inr e ↦ rw e omega ]
+
+pub popsum-mono : (bytes : List ℕ) (off start a b : ℕ) → a ≤ b → popsum bytes off start a ≤ popsum bytes off start b
+popsum-mono bytes off start a zero below = let e : a ≡ 0 = omega in rw e omega
+popsum-mono bytes off start a (suc b) below = let cases : (a ≤ b) ⊎ (a ≡ suc b) = omega in
+  elim cases [ inl le ↦ omega (popsum-mono bytes off start a b le) | inr e ↦ rw e omega ]
+
+-- Writing a later count leaves the earlier sum alone.
+pub before-set : (counts : List ℕ) (k c n : ℕ) → n ≤ k → before (set counts k c) n ≡ before counts n
+before-set counts k c zero below = refl
+before-set counts k c (suc n) below =
+  let other : k ≢ n = omega in
+  rw (before-set counts k c n omega, get_or-set-ne counts k n c 0 other) refl
+
+-- What an index read, as the spec's total `at`.
+pub at-of : (counts : List ℕ) (k v : ℕ) → get_elem? counts k ≡ Some v → at counts k ≡ v
+at-of counts k v read =
+  let total : get_elem? counts k ≡ Some (get_or counts k 0) = get_elem?-eq-get_or counts 0 (at_bound counts k read) in
+  grind_qf only (total, read)
+
+-- Level k of an accepted stream: its children fill level k + 1, which fits the
+-- arena, and its masks lie inside the bytes. `view` is the slice the code reads.
+pub level-fits : (bytes view counts : List ℕ) (off depth k n base : ℕ)
+  → IsShaped bytes off counts depth 1048576 → view ≡ bytes → k < depth
+  → base ≡ before counts k → at counts k ≡ n
+  → (popsum view off base n ≡ at counts (k + 1))
+    × (base + n ≡ before counts (k + 1))
+    × (at counts (k + 1) ≤ 1048576) × (n ≤ 1048576)
+    × (off + (base + n + 1) / 2 ≤ length view)
+level-fits bytes view counts off depth k n base shaped same inside is_base is_n =
+  let total : base + n ≡ before counts (k + 1) = omega (before-next counts k, is_base, is_n) in
+  let most : before counts (k + 1) ≤ before counts depth = before-mono counts (k + 1) depth omega in
+  let room : off + (base + n + 1) / 2 ≤ length bytes = omega (shaped.5, total, most) in
+  let full : popsum bytes off (before counts k) (at counts k) ≡ at counts (k + 1) = shaped.4 k inside in
+  let sum : popsum bytes off base n ≡ at counts (k + 1) = rw (is_base, sym is_n) full in
+  ( rw same sum, total, shaped.3 (k + 1) omega, omega (shaped.3 k omega, is_n), rw same room )
+
+-- One more mask, when the whole level fits: so does what it adds.
+pub mask-fits : (view : List ℕ) (off base n i m : ℕ)
+  → i < n → popsum view off base n ≤ 1048576 → m ≡ nibble view off (base + i)
+  → (popsum view off base (i + 1) ≡ popsum view off base i + pop4 m)
+    × (popsum view off base i + pop4 m ≤ 1048576)
+mask-fits view off base n i m inside fits is_m =
+  let next : popsum view off base (i + 1) ≡ popsum view off base i + pop4 m = rw is_m (popsum-next view off base i) in
+  let most : popsum view off base (i + 1) ≤ popsum view off base n = popsum-mono view off base (i + 1) n omega in
+  ( next, omega only (next, most, fits) )
+
+-- `load` reads one more count.
+pub count-more : (counts : List ℕ) (k depth nodes more c : ℕ)
+  → length counts ≡ 16 → k ≤ depth → depth ≤ 15 → c ≤ 1048576
+  → ((i : ℕ) → i < k → at counts i ≤ 1048576)
+  → nodes ≡ before counts (min k depth)
+  → nodes ≤ 1048576 * k
+  → ((k < depth) × (more ≡ nodes + c)) ⊎ ((depth ≤ k) × (more ≡ nodes))
+  → (k + 1 ≤ depth + 1)
+    × ((i : ℕ) → i < k + 1 → at (set counts k c) i ≤ 1048576)
+    × (more ≡ before (set counts k c) (min (k + 1) depth))
+    × (more ≤ 1048576 * (k + 1))
+    × (length (set counts k c) ≡ 16)
+count-more counts k depth nodes more c long inside small fits each is_nodes bound step =
+  ( omega, every, sum step, elim step [ inl s ↦ omega s.1 | inr s ↦ omega s.1 ], length-set counts k c ∙ long )
+  where
+    here : at (set counts k c) k ≡ c
+    here = get_or-set_same counts k c 0 omega
+    every : (i : ℕ) → i < k + 1 → at (set counts k c) i ≤ 1048576
+    every i below = let cases : (i < k) ⊎ (i ≡ k) = omega in
+      elim cases [
+        inl lt ↦ let ne : k ≢ i = omega in rw (get_or-set-ne counts k i c 0 ne) (each i lt)
+      | inr e ↦ rw (e, here) fits ]
+    sum : ((k < depth) × (more ≡ nodes + c)) ⊎ ((depth ≤ k) × (more ≡ nodes)) → more ≡ before (set counts k c) (min (k + 1) depth)
+    sum (inl s) =
+      let a : min (k + 1) depth ≡ k + 1 = omega s.0 in
+      let b : min k depth ≡ k = omega s.0 in
+      let old : nodes ≡ before counts k = is_nodes ∙ ap (before counts) b in
+      rw a (omega only (s.1, old, before-next (set counts k c) k, before-set counts k c k omega, here))
+    sum (inr s) =
+      let a : min (k + 1) depth ≡ k = omega s.0 in
+      let b : min k depth ≡ k = omega s.0 in
+      let old : nodes ≡ before counts k = is_nodes ∙ ap (before counts) b in
+      rw a (omega only (s.1, old, before-set counts k c k omega))
+
+-- A mask that `load` is about to read lies inside the bytes.
+pub mask-inside : (counts : List ℕ) (level depth base n i nodes : ℕ)
+  → level < depth → i < n → base ≡ before counts level → at counts level ≡ n → nodes ≡ before counts depth
+  → base + i < nodes
+mask-inside counts level depth base n i nodes inside below is_base is_n is_nodes =
+  omega (before-next counts level, before-mono counts (level + 1) depth omega)

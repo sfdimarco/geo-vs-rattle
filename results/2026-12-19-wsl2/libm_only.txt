@@ -1,0 +1,24 @@
+character: on glibc, 113 of 10000 frames differ
+  calls where Rattle and glibc differ: sin 116/336202 cos 312/336202 asin 1801/314425 pow 0/0
+  round 1: 991924 distinct calls, 5095 were missing
+  calls where Rattle and glibc differ: sin 68/338500 cos 1/338500 asin 1/314924 pow 0/0
+  round 2: 991926 distinct calls, 2 were missing
+  calls where Rattle and glibc differ: sin 0/338501 cos 0/338501 asin 0/314924 pow 0/0
+  round 3: 991926 distinct calls, 0 were missing
+character: on Rattle's libm, 0 of 10000 frames differ
+boots: on glibc, 113 of 10000 frames differ
+  calls where Rattle and glibc differ: sin 116/336202 cos 312/336202 asin 1801/314425 pow 0/0
+  round 1: 991924 distinct calls, 5095 were missing
+  calls where Rattle and glibc differ: sin 68/338500 cos 1/338500 asin 1/314924 pow 0/0
+  round 2: 991926 distinct calls, 2 were missing
+  calls where Rattle and glibc differ: sin 0/338501 cos 0/338501 asin 0/314924 pow 0/0
+  round 3: 991926 distinct calls, 0 were missing
+boots: on Rattle's libm, 0 of 10000 frames differ
+leaves: on glibc, 113 of 10000 frames differ
+  calls where Rattle and glibc differ: sin 262/480016 cos 501/479720 asin 2222/382440 pow 1/141
+  round 1: 1348675 distinct calls, 6358 were missing
+  calls where Rattle and glibc differ: sin 104/482876 cos 1/482579 asin 2/383079 pow 0/141
+  round 2: 1348679 distinct calls, 4 were missing
+  calls where Rattle and glibc differ: sin 0/482878 cos 0/482581 asin 0/383079 pow 0/141
+  round 3: 1348679 distinct calls, 0 were missing
+leaves: on Rattle's libm, 0 of 10000 frames differ

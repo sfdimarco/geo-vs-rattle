@@ -1,0 +1,272 @@
+//! GEOQ v0, the 4-bit Z-order quadtree stream (Workload B), in plain Rattle.
+//!
+//! The format and the algorithm are byte-for-byte those of
+//! `geo_bench/src/geoq.rs`; read that file's header for the layout.
+//!
+//! The difference is where safety comes from. The Rust decoder is safe because
+//! the language checks every index at run time (or LLVM proves a check
+//! redundant). Here `load` proves `specs.IsShaped` once, a `Stream` carries that
+//! proof as a ghost field, and `decode` uses it to show that every read and
+//! write is in bounds: the hot loop has no checks to erase, because there were
+//! never any.
+//!
+//! The invariants are in `proofs/Invariants.antt`, the lemmas in `proofs/Shape.antt`.
+
+pub const HEADER: usize = 32;
+pub const MAGIC: u32 = 0x514F_4547;
+pub const MAX_DEPTH: usize = 15;
+pub const MAX_LEAVES: usize = 1048576;
+pub const LEAF_STRIDE: usize = 8;
+
+/// A stream that `load` accepted. Only `load` can make one, so having one is
+/// proof that its shape was checked.
+#[derive(Drop)]
+pub struct Stream {
+    bytes: Vec<u8>,
+    body_off: usize,
+    depth: usize,
+    counts: [u32; 16],
+    ghost shaped: { specs.IsShaped bytes body_off counts depth types.geoq-MAX_LEAVES },
+}
+
+/// The preallocated output: two levels of parent codes, and the leaf records.
+/// Allocated once, before the stream is read, and never resized.
+#[derive(Drop)]
+pub struct Arena {
+    codes: Vec<u32>,
+    out: Vec<u8>,
+    ghost sized: {
+        (length codes ≡ 2 * types.geoq-MAX_LEAVES) × (length out ≡ types.geoq-LEAF_STRIDE * types.geoq-MAX_LEAVES)
+    },
+}
+
+impl Arena {
+    pub fn new() -> Arena {
+        Arena {
+            codes: Vec::zeroed(2 * MAX_LEAVES),
+            out: Vec::zeroed(LEAF_STRIDE * MAX_LEAVES),
+        }
+    }
+
+    /// The leaf records, for hashing and for the parity dump.
+    pub fn bytes(&self) -> &[u8] {
+        self.out.as_slice()
+    }
+
+    /// Where the leaf arena lives, so the harness can show it never moves.
+    pub fn base(&self) -> *const u8 {
+        self.out.as_ptr()
+    }
+
+    /// How many bytes the arena holds, all told.
+    pub fn static_bytes(&self) -> usize {
+        self.codes.len() * 4 + self.out.len()
+    }
+}
+
+impl Stream {
+    pub fn depth(&self) -> usize {
+        self.depth
+    }
+    pub fn leaves(&self) -> u32 {
+        self.counts[self.depth]
+    }
+    pub fn nodes(&self) -> usize {
+        self.bytes.len() - self.body_off
+    }
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+}
+
+#[total]
+fn u32_at(b: &[u8], o: usize) -> u32
+    requires { o + 4 ≤ length b.now }
+{
+    u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
+}
+
+/// Mask `i` of the body at `off`: high nibble first.
+#[total]
+fn mask(b: &[u8], off: usize, i: usize) -> u32
+    requires { off + i / 2 < length b.now }
+    ensures { result ≡ specs.nibble b.now off i }
+{
+    let byte = b[off + i / 2] as u32;
+    if i % 2 == 0 { byte / 16 } else { byte % 16 }
+}
+
+/// De-interleave a 2D Morton code: even bits → x.
+#[total]
+fn morton_x(v: u32) -> u32 {
+    let mut v = v & 0x5555_5555;
+    v = (v | (v >> 1)) & 0x3333_3333;
+    v = (v | (v >> 2)) & 0x0F0F_0F0F;
+    v = (v | (v >> 4)) & 0x00FF_00FF;
+    v = (v | (v >> 8)) & 0x0000_FFFF;
+    v
+}
+
+/// Validate a stream completely. Errors are the codes `geo_bench` uses.
+#[total]
+pub fn load(bytes: Vec<u8>) -> Result<Stream, i32> {
+    let len = bytes.len();
+    if len < HEADER {
+        return Err(-1);
+    }
+    if u32_at(&bytes, 0) != MAGIC {
+        return Err(-2);
+    }
+    if bytes[4] != 0 || bytes[5] != 0 {
+        return Err(-3);
+    }
+    let depth = bytes[6] as usize;
+    if depth == 0 || depth > MAX_DEPTH {
+        return Err(-4);
+    }
+    let levels_off = u32_at(&bytes, 16) as usize;
+    let body_off = u32_at(&bytes, 20) as usize;
+    let body_len = u32_at(&bytes, 24) as usize;
+    if levels_off != HEADER || body_off != HEADER + 4 * (depth + 1) {
+        return Err(-4);
+    }
+    if u32_at(&bytes, 28) as usize != len || body_off > len || body_len != len - body_off {
+        return Err(-4);
+    }
+    let mut counts = [0u32; 16];
+    let mut nodes: usize = 0;
+    let mut k: usize = 0;
+    while k <= depth {
+        let c = u32_at(&bytes, levels_off + 4 * k);
+        if c as usize > MAX_LEAVES {
+            return Err(-5);
+        }
+        counts[k] = c;
+        if k < depth {
+            nodes += c as usize;
+        }
+        k += 1;
+    }
+    if counts[0] != 1 {
+        return Err(-6);
+    }
+    if u32_at(&bytes, 8) as usize != nodes || u32_at(&bytes, 12) != counts[depth] {
+        return Err(-7);
+    }
+    if body_len != (nodes + 1) / 2 {
+        return Err(-4);
+    }
+    // The shape: each level's popcount is the next level's declared count.
+    let mut base: usize = 0;
+    let mut level: usize = 0;
+    while level < depth {
+        let n = counts[level] as usize;
+        let mut sum: usize = 0;
+        let mut m_index: usize = 0;
+        while m_index < n {
+            let m = mask(&bytes, body_off, base + m_index);
+            if m == 0 {
+                return Err(-6);
+            }
+            sum += (m / 8 % 2 + m / 4 % 2 + m / 2 % 2 + m % 2) as usize;
+            m_index += 1;
+        }
+        if sum != counts[level + 1] as usize {
+            return Err(-7);
+        }
+        base += n;
+        level += 1;
+    }
+    Ok(Stream { bytes, body_off, depth, counts })
+}
+
+/// Write one leaf record: u32 morton, u16 x, u16 y, little-endian.
+#[total]
+fn put_leaf(out: &mut [u8], o: usize, code: u32)
+    requires { o + 8 ≤ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    let c = code.to_le_bytes();
+    let x = morton_x(code).to_le_bytes();
+    let y = morton_x(code >> 1).to_le_bytes();
+    out[o] = c[0];
+    out[o + 1] = c[1];
+    out[o + 2] = c[2];
+    out[o + 3] = c[3];
+    out[o + 4] = x[0];
+    out[o + 5] = x[1];
+    out[o + 6] = y[0];
+    out[o + 7] = y[1];
+}
+
+/// THE HOT LOOP. Every leaf, in Z-order, into the arena. Returns leaves written.
+///
+/// No index below is checked at run time: `s.shaped` and `a.sized` prove them.
+/// The four bit tests are written out, in the same order as `specs.pop4`, so
+/// that `j` provably advances by exactly `pop4 m` per mask.
+#[total]
+pub fn decode(s: &Stream, a: &mut Arena) -> usize
+    ensures { result ≡ specs.at s.now.counts s.now.depth }
+{
+    let bytes = s.bytes.as_slice();
+    let off = s.body_off;
+    let depth = s.depth;
+    let codes = a.codes.as_mut_slice();
+    let out = a.out.as_mut_slice();
+    let mut cur: usize = 0;
+    let mut nxt: usize = MAX_LEAVES;
+    codes[0] = 0;
+    let mut base: usize = 0;
+    let mut j: usize = 0;
+    let mut k: usize = 0;
+    while k < depth {
+        let n = s.counts[k] as usize;
+        // What the shape says of this level. Every index below follows from it.
+        prove! {
+            (specs.popsum bytes.now off base n ≡ specs.at s.now.counts (k + 1))
+            × (base + n ≡ specs.before s.now.counts (k + 1))
+            × (specs.at s.now.counts (k + 1) ≤ 1048576) × (n ≤ 1048576)
+            × (off + (base + n + 1) / 2 ≤ length bytes.now)
+        };
+        j = 0;
+        if k + 1 == depth {
+            let mut i: usize = 0;
+            while i < n {
+                let m = mask(bytes, off, base + i);
+                // This mask's children still fit.
+                prove! {
+                    (specs.popsum bytes.now off base (i + 1) ≡ specs.popsum bytes.now off base i + specs.pop4 m)
+                    × (specs.popsum bytes.now off base i + specs.pop4 m ≤ 1048576)
+                };
+                let p = codes[cur + i] << 2;
+                if m / 8 % 2 == 1 { put_leaf(out, j * LEAF_STRIDE, p); j += 1; }
+                if m / 4 % 2 == 1 { put_leaf(out, j * LEAF_STRIDE, p | 1); j += 1; }
+                if m / 2 % 2 == 1 { put_leaf(out, j * LEAF_STRIDE, p | 2); j += 1; }
+                if m % 2 == 1 { put_leaf(out, j * LEAF_STRIDE, p | 3); j += 1; }
+                i += 1;
+            }
+        } else {
+            let mut q: usize = 0;
+            while q < n {
+                let m = mask(bytes, off, base + q);
+                // This mask's children still fit.
+                prove! {
+                    (specs.popsum bytes.now off base (q + 1) ≡ specs.popsum bytes.now off base q + specs.pop4 m)
+                    × (specs.popsum bytes.now off base q + specs.pop4 m ≤ 1048576)
+                };
+                let p = codes[cur + q] << 2;
+                if m / 8 % 2 == 1 { codes[nxt + j] = p; j += 1; }
+                if m / 4 % 2 == 1 { codes[nxt + j] = p | 1; j += 1; }
+                if m / 2 % 2 == 1 { codes[nxt + j] = p | 2; j += 1; }
+                if m % 2 == 1 { codes[nxt + j] = p | 3; j += 1; }
+                q += 1;
+            }
+            let t = cur;
+            cur = nxt;
+            nxt = t;
+        }
+        base += n;
+        k += 1;
+    }
+    j
+}

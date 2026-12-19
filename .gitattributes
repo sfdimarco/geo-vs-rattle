@@ -1,0 +1,4 @@
+* text=auto eol=lf
+*.geo binary
+*.geoq binary
+*.rt linguist-language=Rust

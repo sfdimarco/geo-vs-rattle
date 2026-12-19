@@ -1,0 +1,65 @@
+-- The loop invariants that make GEOQ's decode check-free.
+--
+--   level loop (k):    base is the number of masks before level k, and cur and
+--                      nxt are the two halves of the code arena, in some order.
+--   mask loops (i, q): j counts the children of this level's first i masks. The
+--                      shape bounds the level's total by the arena, so every
+--                      write lands.
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.rattle_bench.crate.given use geoq-decode-given, geoq-load-given
+from Rattle.rattle_bench.specs use at, before, popsum
+from Prim.Native.Nat use suc, zero
+from RattleGenerated.Prelude use
+    Bool, Err, List, None, Ok, Option, Result, Some, [], bit_and, bit_or, bit_xor, cond, drop, eqb, false,
+    inl, inr, leb, length, ltb, max, min, not, pos, refl, take, true, ℕ, ℤ, ⊤, ◌%◌, ◌&&◌, ◌*◌, ◌*ℤ◌, ◌++◌,
+    ◌+◌, ◌+ℤ◌, ◌-◌, ◌-ℤ◌, ◌/◌, ◌<◌, ◌<ℤ◌, ◌>◌, ◌^◌, ◌||◌, ◌↔◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌, ◌≤ℤ◌, ◌≥◌, ◌⊎◌
+from Rattle.core.specs.Lemmas.Unsafe.Elements use
+    at_back, at_bound, at_front, at_set, at_set_other, at_set_same, at_take, drop_next, has_some,
+    swap_permutes, take_next
+from native.List use
+    elements, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, lengths, replicate, set
+from std.List use Perm, append-nil, append_assoc, map, reverse
+use std.List.Perm
+from std.Path use ap, subst, sym, ◌∙◌
+
+abbrev pub geoq-decode {𝓁} : geoq-decode-given {𝓁, _}
+geoq-decode = record {
+  loop-k = λ now.
+      (now.base ≡ before now.s.now.counts now.k)
+      × (now.k ≤ now.depth)
+      × (((now.cur ≡ 0) × (now.nxt ≡ 1048576)) ⊎ ((now.cur ≡ 1048576) × (now.nxt ≡ 0)))
+      × ((now.k ≡ 0) ⊎ (now.j ≡ at now.s.now.counts now.k));
+  loop-k-measure = λ now. now.depth - now.k;
+
+  loop-i = λ now. (now.j ≡ popsum now.bytes.now now.off now.base now.i) × (now.i ≤ now.n);
+  loop-i-measure = λ now. now.n - now.i;
+
+  loop-q = λ now. (now.j ≡ popsum now.bytes.now now.off now.base now.q) × (now.q ≤ now.n);
+  loop-q-measure = λ now. now.n - now.q;
+}
+
+abbrev pub geoq-load {𝓁} : geoq-load-given {𝓁, _}
+geoq-load = record {
+  loop-k = λ now.
+      (now.k ≤ now.depth + 1)
+      × ((c : ℕ) → c < now.k → at now.counts c ≤ 1048576)
+      × (now.nodes ≡ before now.counts (min now.k now.depth))
+      × (now.nodes ≤ 1048576 * now.k)
+      × (length now.counts ≡ 16);
+  loop-k-measure = λ now. now.depth + 1 - now.k;
+
+  loop-level = λ now.
+      (now.base ≡ before now.counts now.level)
+      × (now.level ≤ now.depth)
+      × ((c : ℕ) → c < now.level → popsum now.bytes now.body_off (before now.counts c) (at now.counts c) ≡ at now.counts (c + 1));
+  loop-level-measure = λ now. now.depth - now.level;
+
+  loop-m_index = λ now.
+      (now.sum ≡ popsum now.bytes now.body_off now.base now.m_index)
+      × (now.sum ≤ 4 * now.m_index)
+      × (now.m_index ≤ now.n);
+  loop-m_index-measure = λ now. now.n - now.m_index;
+}

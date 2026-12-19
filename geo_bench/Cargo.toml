@@ -1,0 +1,18 @@
+[package]
+name = "geo_bench"
+version = "0.1.0"
+edition = "2021"
+description = "The .geo side of the .geo vs Rattle head-to-head: Workload A (GEO0 rig, geo_build(t)) and Workload B (GEOQ 4-bit Z-order stream)."
+
+[dependencies]
+# Vendored, byte-for-byte, from crates/geokernel in
+# https://github.com/sfdimarco/geo-runtime
+# (hashes in geokernel/VENDORED.sha256). It is the reference engine: not edited here.
+geokernel = { path = "geokernel" }
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+debug = 1          # symbols for perf annotate / callgrind; no effect on codegen

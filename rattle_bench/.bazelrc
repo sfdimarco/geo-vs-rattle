@@ -1,0 +1,2 @@
+# Take the same options as Rattle's own folder (see rattle/tests/outside/.bazelrc).
+try-import %workspace%/../rattle-checkout/rattle/user.bazelrc
