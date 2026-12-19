@@ -1,9 +1,13 @@
 # .geo vs Rattle
 
-A head-to-head benchmark of two spatial-stream decoders, each written twice: once in
-Rust, on the [`.geo` runtime kernel](https://github.com/sfdimarco/geo-runtime), and
-once in [Rattle](https://github.com/anthropics/rattle), a Rust-like language whose
-compiler checks proofs.
+A head-to-head benchmark of two spatial-stream workloads, each written twice: once in
+Rust and once in [Rattle](https://github.com/anthropics/rattle), a Rust-like language
+whose compiler checks proofs.
+
+- **A** builds animated character rigs with the unedited
+  [`.geo` runtime kernel](https://github.com/sfdimarco/geo-runtime), against a Rattle port of it.
+- **B** decodes a 4-bit Z-order quadtree stream. The format and both decoders were
+  written for this benchmark; B does not use the kernel.
 
 **Result: a speed tie, or `.geo` slightly ahead.** Rattle used about 40 % less peak
 memory, and its quadtree decoder is proved never to read or write out of bounds, with
