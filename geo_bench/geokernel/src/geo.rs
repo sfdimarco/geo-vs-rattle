@@ -96,7 +96,9 @@ pub unsafe fn max_idx_from_header() -> usize {
 pub unsafe fn load(len: usize) -> i32 {
     LOADED = false;
     BIN_LEN = len;
-    if len < HEADER { return -1; }
+    // `len` comes from the host: past the buffer, every section check below
+    // would pass against bytes that are not there and the reads would trap
+    if len < HEADER || len > MAX_BIN { return -1; }
     if u32_at(0) != MAGIC { return -2; }
     if u16_at(4) != 0 { return -3; }
 
@@ -123,6 +125,12 @@ pub unsafe fn load(len: usize) -> i32 {
     if np > MAX_GROUPS { return -5; }
     // the sweep's curve scratch is itself a static bound
     if noodle_nv() + 1 > mesh::MAX_PTS { return -5; }
+    // a zero resolution divides by zero inside the primitives and every vertex
+    // of that kind comes out NaN — refused here instead of drawn as nothing
+    if (n_solids() > 0 && (loft_u() == 0 || loft_v() == 0))
+        || (n_limbs() > 0 && (sweep_nu() == 0 || noodle_nv() == 0))
+        || (n_hands() > 0 && (mitt_u() == 0 || mitt_v() == 0))
+        || (n_leaves() > 0 && (leaf_u() == 0 || leaf_v() == 0)) { return -5; }
 
     // referential integrity: hosts and pose indices
     let mut solids = 0usize;
@@ -251,8 +259,16 @@ unsafe fn resolve(i: usize, pa: usize, pb: usize, w: f64) -> Chan {
     }
     // `off` is not a number: it flips at the halfway point, like gcPoseLerp's
     // non-numeric branch
+    //   ⚠ A CLEARED BIT IS "SAYS NOTHING", like every other channel: the
+    //   authored value stands on that side. Reading a cleared bit as "on" let a
+    //   pose switch on a part the author marked `off` — a part `load` never
+    //   counted, so the frame went past the header's ceiling. The bit can only
+    //   say "off", so an authored-off part stays off and the ceiling holds by
+    //   construction.
     if ma & 32 != 0 || mb & 32 != 0 {
-        c.off = if w < 0.5 { ma & 32 != 0 } else { mb & 32 != 0 };
+        let va = ma & 32 != 0 || c.off;
+        let vb = mb & 32 != 0 || c.off;
+        c.off = if w < 0.5 { va } else { vb };
     }
     c
 }

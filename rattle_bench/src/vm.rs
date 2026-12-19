@@ -237,6 +237,10 @@ impl Vm {
         if mv > MAX_VERTS || mi > MAX_IDX { return -5; }
         if np > MAX_GROUPS { return -5; }
         if self.noodle_nv() + 1 > MAX_PTS { return -5; }
+        if (self.n_solids() > 0 && (self.loft_u() == 0 || self.loft_v() == 0))
+            || (self.n_limbs() > 0 && (self.sweep_nu() == 0 || self.noodle_nv() == 0))
+            || (self.n_hands() > 0 && (self.mitt_u() == 0 || self.mitt_v() == 0))
+            || (self.n_leaves() > 0 && (self.leaf_u() == 0 || self.leaf_v() == 0)) { return -5; }
 
         let mut solids = 0usize;
         let mut limbs = 0usize;
@@ -302,8 +306,10 @@ impl Vm {
 
     #[inline(always)]
     fn quads(&mut self, base: usize, nu: usize, nv: usize) {
-        let need = nu * nv * 6;
-        if self.in_ + need > MAX_IDX {
+        let need = grid_idx(nu, nv);
+        // no indices for a grid whose vertices were refused (arena.rs `quads`)
+        let verts_end = base.saturating_add(grid_verts(nu, nv));
+        if self.in_.saturating_add(need) > MAX_IDX || verts_end > self.vn / STRIDE {
             self.overflow += 1;
             return;
         }
@@ -404,8 +410,11 @@ impl Vm {
             let vb = if mb & 16 != 0 { self.f32_at(cb + 44) as f64 } else { c.taper };
             c.taper = va + (vb - va) * w;
         }
+        // a cleared bit says nothing: the authored value stands (geo.rs `resolve`)
         if ma & 32 != 0 || mb & 32 != 0 {
-            c.off = if w < 0.5 { ma & 32 != 0 } else { mb & 32 != 0 };
+            let va = ma & 32 != 0 || c.off;
+            let vb = mb & 32 != 0 || c.off;
+            c.off = if w < 0.5 { va } else { vb };
         }
         c
     }

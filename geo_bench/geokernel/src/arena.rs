@@ -62,8 +62,13 @@ pub unsafe fn push(p: [f32; 3], uv: [f32; 2], n: [f32; 3]) {
 /// `base` is a VERTEX index; the grid is (nu+1) × (nv+1) vertices.
 #[inline(always)]
 pub unsafe fn quads(base: usize, nu: usize, nv: usize) {
-    let need = nu * nv * 6;
-    if IN_ + need > MAX_IDX {
+    let need = grid_idx(nu, nv);
+    // ⚠ The grid's vertices must ALL be in the arena. `push` refuses past the
+    //   ceiling and counts it, but indices written anyway would point at
+    //   vertices that were never written — stale data from an earlier frame,
+    //   or past the end of the buffer the draw call reads.
+    let verts_end = base.saturating_add(grid_verts(nu, nv));
+    if IN_.saturating_add(need) > MAX_IDX || verts_end > VN / STRIDE {
         OVERFLOW += 1;
         return;
     }

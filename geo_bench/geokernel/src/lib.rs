@@ -106,7 +106,7 @@ pub extern "C" fn build_hello(tiles: u32) -> u32 {
 /// The static bound for `build_hello`, computable before it runs.
 #[no_mangle]
 pub extern "C" fn bound_hello(tiles: u32) -> u32 {
-    hello::max_verts(tiles.max(1) as usize) as u32
+    hello::max_verts(tiles.max(1) as usize).min(u32::MAX as usize) as u32
 }
 
 /// The compile-time resolution constant, exported so the harness can label a

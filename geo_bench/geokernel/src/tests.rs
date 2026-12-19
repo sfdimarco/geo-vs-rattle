@@ -401,3 +401,133 @@ fn a_hand_profile_is_refused_where_it_has_no_meaning() {
     assert_eq!(load(&b), -6, "profile id 7");
 }
 
+
+// Regression: a host-supplied length past the program buffer is an error code.
+#[test]
+fn a_length_past_the_program_buffer_is_refused_not_a_panic() {
+    let _g = guard();
+    let mut p = minimal(4);
+    // parts table placed just past the 1 MiB program buffer
+    let po = (geo::MAX_BIN + 4) as u32;
+    p[48..52].copy_from_slice(&po.to_le_bytes());
+    p[52..56].copy_from_slice(&po.to_le_bytes());
+    p[56..60].copy_from_slice(&po.to_le_bytes());
+    unsafe { geo::BIN[..64].copy_from_slice(&p[..64]); }
+    let r = std::panic::catch_unwind(|| unsafe { geo::load(geo::MAX_BIN + 200) });
+    assert!(matches!(r, Ok(c) if c != 0), "geo_load(len > capacity) must return an error code, got {r:?}");
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Regression: an `off` part is not counted by load, so a pose must not be able
+// to switch it back on — otherwise build() writes past the header's ceiling.
+// ═══════════════════════════════════════════════════════════════════════════
+fn off_part_reanimated_by_pose() -> Vec<u8> {
+    const CHAN: usize = 48;
+    const BEAT: usize = 24;
+    let mut b = minimal(8);
+    // two parts: part 0 is the counted solid, part 1 is a solid marked `off`
+    b.resize(HEADER + 2 * PART, 0);
+    b.copy_within(HEADER..HEADER + PART, HEADER + PART);
+    b[HEADER + PART + 1] = 1;                              // flag 1 = off
+    b[8..10].copy_from_slice(&2u16.to_le_bytes());         // n_parts
+    b[10..12].copy_from_slice(&2u16.to_le_bytes());        // n_poses
+    b[12..14].copy_from_slice(&2u16.to_le_bytes());        // n_beats
+    b[6..8].copy_from_slice(&0u16.to_le_bytes());          // no loop
+    let so = b.len();
+    b.resize(so + 2 * 2 * CHAN, 0);
+    b[so + CHAN] = 32;                                     // pose 0, part 1: sets `off`
+    let lo = b.len();
+    b.resize(lo + 2 * BEAT, 0);
+    b[lo..lo + 2].copy_from_slice(&0u16.to_le_bytes());    // beat 0 → pose 0 at t=0
+    b[lo + 4..lo + 8].copy_from_slice(&0.0f32.to_le_bytes());
+    b[lo + BEAT..lo + BEAT + 2].copy_from_slice(&1u16.to_le_bytes()); // beat 1 → pose 1 at t=1
+    b[lo + BEAT + 4..lo + BEAT + 8].copy_from_slice(&1.0f32.to_le_bytes());
+    b[52..56].copy_from_slice(&(so as u32).to_le_bytes());
+    b[56..60].copy_from_slice(&(lo as u32).to_le_bytes());
+    b
+}
+
+#[test]
+fn a_pose_cannot_switch_on_a_part_the_ceiling_did_not_count() {
+    let _g = guard();
+    let p = off_part_reanimated_by_pose();
+    assert_eq!(load(&p), 0);
+    unsafe {
+        arena::OVERFLOW = 0;
+        let ceil = geo::max_verts_from_header() as u32;
+        for t in [0.0f32, 0.25, 0.5, 0.75, 0.9, 1.0] {
+            let n = geo::build(t);
+            assert!(n <= ceil, "t={t} wrote {n} verts past the declared ceiling {ceil}");
+            assert!(geo::GROUP_N <= 1, "t={t} emitted a part load counted as off");
+        }
+    }
+}
+
+
+// Regression: a grid whose vertices the arena refused must not get indices —
+// they would point at vertices that were never written this frame.
+#[test]
+fn a_grid_the_arena_could_not_hold_gets_no_indices() {
+    let _g = guard();
+    unsafe {
+        arena::reset();
+        arena::OVERFLOW = 0;
+        let base = arena::MAX_VERTS - 4;
+        arena::VN = base * arena::STRIDE;
+        for _ in 0..9 {                                   // a 2x2 grid is 9 vertices
+            arena::push([0.0; 3], [0.0; 2], [0.0, 1.0, 0.0]);
+        }
+        assert!(arena::OVERFLOW > 0, "the arena must have refused some vertices");
+        arena::quads(base, 2, 2);
+        assert_eq!(arena::IN_, 0, "indices were written for vertices the arena refused");
+        arena::reset();
+        arena::OVERFLOW = 0;
+    }
+}
+
+// Regression: the sprint-0 entry point takes `tiles` from the host. A count
+// whose grid cannot fit is refused at once instead of wrapping or spinning.
+#[test]
+fn hello_refuses_a_tile_count_the_arena_cannot_hold() {
+    let _g = guard();
+    unsafe {
+        arena::OVERFLOW = 0;
+        assert_eq!(crate::build_hello(u32::MAX), 0);
+        assert_eq!(crate::build_hello(112), 0, "112 tiles is 263,473 vertices, past the arena");
+        assert!(arena::OVERFLOW > 0);
+        arena::OVERFLOW = 0;
+        assert!(crate::build_hello(6) > 0, "a normal tile count still builds");
+        assert_eq!(arena::OVERFLOW, 0);
+        assert_eq!(arena::IN_, crate::hello::max_idx(6));
+    }
+    assert!(crate::bound_hello(u32::MAX) >= arena::MAX_VERTS as u32);
+}
+
+// Regression: a zero resolution divides by zero in the primitives (NaN mesh).
+#[test]
+fn a_zero_resolution_is_refused() {
+    let _g = guard();
+    assert_eq!(load(&minimal(0)), -5);
+    assert_eq!(load(&minimal(1)), 0, "the smallest real grid still loads");
+}
+
+// The `off` merge follows the spec: a cleared bit says nothing, so a part
+// authored ON is still switched off by a pose that sets the bit.
+#[test]
+fn a_pose_can_still_switch_off_a_part_authored_on() {
+    const CHAN: usize = 48;
+    let _g = guard();
+    let mut p = off_part_reanimated_by_pose();
+    p[HEADER + PART + 1] = 0;                              // part 1 authored ON
+    p[14..16].copy_from_slice(&2u16.to_le_bytes());        // both solids count
+    let mv = 2 * 81u32; let mi = 2 * 8 * 8 * 6u32;
+    p[40..44].copy_from_slice(&mv.to_le_bytes());
+    p[44..48].copy_from_slice(&mi.to_le_bytes());
+    let so = u32::from_le_bytes([p[52], p[53], p[54], p[55]]) as usize;
+    assert_eq!(p[so + CHAN], 32, "pose 0 sets off on part 1");
+    assert_eq!(load(&p), 0);
+    unsafe {
+        assert_eq!(geo::build(0.0), 81, "pose 0: part 1 is off");
+        assert_eq!(geo::build(1.0), 162, "pose 1 says nothing: part 1 is on as authored");
+    }
+}

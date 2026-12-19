@@ -20,10 +20,10 @@ const TAU: f32 = 2.0 * PI;
 
 /// Static bound, computable before a single vertex is written.
 pub const fn max_verts(tiles: usize) -> usize {
-    grid_verts(RES * tiles, RES)
+    grid_verts(RES.saturating_mul(tiles), RES)
 }
 pub const fn max_idx(tiles: usize) -> usize {
-    grid_idx(RES * tiles, RES)
+    grid_idx(RES.saturating_mul(tiles), RES)
 }
 
 /// Build the wave surface. `tiles` stretches it in u — the harness's sweep axis.
@@ -32,6 +32,13 @@ pub const fn max_idx(tiles: usize) -> usize {
 /// curved in both directions and a wrong normal is visible immediately.
 pub unsafe fn build(tiles: usize) {
     arena::reset();
+    // ⚠ `tiles` comes from the host. A count whose grid cannot fit the arena
+    //   is refused up front: `RES * tiles` wraps on wasm32, and an unfittable
+    //   grid would loop billions of times pushing vertices the arena refuses.
+    if max_verts(tiles.max(1)) > arena::MAX_VERTS || max_idx(tiles.max(1)) > arena::MAX_IDX {
+        arena::OVERFLOW += 1;
+        return;
+    }
     let nu = RES * tiles.max(1);
     let nv = RES;
     let amp: f32 = 0.22;
